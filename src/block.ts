@@ -2,42 +2,66 @@ import type * as Types from '@app/types.ts'
 import Inline from '@app/inline.ts'
 
 /**
- * Block-level parser for ChatMark syntax.
- * @description Parses paragraphs, code fences, blockquotes, and lists.
+ * Block-level markdown parser.
+ * @description Parses paragraphs, lists, quotes, and code blocks.
  */
 export default class Block {
   /**
-   * Match fenced code block line.
-   * @description Checks if line starts a backtick code fence.
-   * @param input - Single line of text
+   * Match fenced code block.
+   * @description Detects triple backtick fences in lines.
+   * @param line - Input line to check
    * @returns Regex match array or null
    */
-  static fence(input: string): RegExpExecArray | null {
-    const match = /^([ \t]*)(`{3,})[ \t]*(.*)$/.exec(input)
+  static fence(line: string): RegExpExecArray | null {
+    const match = /^([ \t]*)(`{3,})[ \t]*(.*)$/.exec(line)
     return match === null || (match[3] ?? '').includes('`') ? null : match
   }
 
   /**
-   * Match list item marker line.
-   * @description Extracts bullet or ordered list marker and content.
-   * @param input - Single line of text
-   * @returns Parsed list item metadata or null
+   * Count leading indentation.
+   * @description Measures spaces and tabs at line start.
+   * @param line - Input line to measure
+   * @returns Column count of indentation
    */
-  static list(input: string): Types.ChatmarkList | null {
-    const bullet = /^[ \t]*-(?:[ \t]+(.*)|$)/.exec(input)
+  static indent(line: string): number {
+    let columns = 0
+    for (const char of line) {
+      if (char === ' ') {
+        columns++
+      } else if (char === '\t') {
+        columns += 2
+      } else {
+        break
+      }
+    }
+    return columns
+  }
+
+  /**
+   * Parse list marker from line.
+   * @description Detects bullet or ordered list markers.
+   * @param line - Input line to parse
+   * @returns List metadata or null
+   */
+  static list(line: string): Types.ChatmarkList | null {
+    const bullet = /^[ \t]*-(?:[ \t]+(.*)|$)/.exec(line)
     if (bullet !== null) {
       return { ordered: false, start: 1, content: bullet[1] ?? '' }
     }
-    const ordered = /^[ \t]*(\d{1,9})\.(?:[ \t]+(.*)|$)/.exec(input)
-    return ordered !== null
-      ? { ordered: true, start: Number.parseInt(ordered[1] ?? '1', 10), content: ordered[2] ?? '' }
+    const orderedMatch = /^[ \t]*(\d{1,9})\.(?:[ \t]+(.*)|$)/.exec(line)
+    return orderedMatch !== null
+      ? {
+        ordered: true,
+        start: Number.parseInt(orderedMatch[1] ?? '1', 10),
+        content: orderedMatch[2] ?? ''
+      }
       : null
   }
 
   /**
-   * Parse source into block nodes.
-   * @description Splits lines and builds block AST with recursion limit.
-   * @param source - Raw markdown input string
+   * Parse markdown into block nodes.
+   * @description Converts source text to abstract syntax tree.
+   * @param source - Raw markdown input
    * @param depth - Current recursion depth
    * @returns Array of parsed block nodes
    */
@@ -50,19 +74,6 @@ export default class Block {
     )
     const blocks: Types.ChatmarkBlock[] = []
     let cursor = 0
-    const measure = (input: string): number => {
-      let columns = 0
-      for (const character of input) {
-        if (character === ' ') {
-          columns++
-        } else if (character === '\t') {
-          columns += 2
-        } else {
-          break
-        }
-      }
-      return columns
-    }
     while (cursor < lines.length) {
       const current = lines[cursor] ?? ''
       if (current.trim().length === 0) {
@@ -74,20 +85,22 @@ export default class Block {
         const content: string[] = []
         cursor++
         while (cursor < lines.length) {
-          const entry = lines[cursor] ?? ''
+          const line = lines[cursor] ?? ''
           cursor++
-          const closer = /^([ \t]*)(`{3,})[ \t]*$/.exec(entry)
-          if (closer !== null && (closer[2] ?? '').length >= (fence[2] ?? '```').length) {
+          const closingFence = /^([ \t]*)(`{3,})[ \t]*$/.exec(line)
+          if (
+            closingFence !== null && (closingFence[2] ?? '').length >= (fence[2] ?? '```').length
+          ) {
             break
           }
-          let spaces = 0
+          let spaceCount = 0
           while (
-            spaces < entry.length && spaces < (fence[1] ?? '').length &&
-            (entry[spaces] === ' ' || entry[spaces] === '\t')
+            spaceCount < line.length && spaceCount < (fence[1] ?? '').length &&
+            (line[spaceCount] === ' ' || line[spaceCount] === '\t')
           ) {
-            spaces++
+            spaceCount++
           }
-          content.push(entry.slice(spaces))
+          content.push(line.slice(spaceCount))
         }
         blocks.push({
           type: 'codeblock',
@@ -108,56 +121,57 @@ export default class Block {
       const first = Block.list(current)
       if (first !== null) {
         const items: Types.ChatmarkItem[] = []
-        const level = measure(current)
+        const level = Block.indent(current)
         while (cursor < lines.length) {
-          const currentLine = lines[cursor] ?? ''
-          if (measure(currentLine) !== level) {
+          const line = lines[cursor] ?? ''
+          if (Block.indent(line) !== level) {
             break
           }
-          const matched = Block.list(currentLine)
-          if (matched === null || matched.ordered !== first.ordered) {
+          const match = Block.list(line)
+          if (match === null || match.ordered !== first.ordered) {
             break
           }
-          const buffer = [matched.content]
+          const buffer = [match.content]
           cursor++
           let minimum = Infinity
-          const pending: Array<{ entry: string; columns: number; marker: boolean }> = []
+          const pending: Types.ChatmarkPendingLine[] = []
           while (cursor < lines.length) {
-            const entry = lines[cursor] ?? ''
+            const line = lines[cursor] ?? ''
             if (
-              entry.trim().length === 0 || Block.fence(entry) !== null ||
-              /^[ \t]*>(?:[ \t].*|$)/.test(entry)
+              line.trim().length === 0 || Block.fence(line) !== null ||
+              /^[ \t]*>(?:[ \t].*|$)/.test(line)
             ) {
               break
             }
-            const columns = measure(entry)
-            if (columns < level + 2) {
+            const cols = Block.indent(line)
+            if (cols < level + 2) {
               break
             }
-            const marker = Block.list(entry) !== null
-            if (marker && columns < minimum) {
-              minimum = columns
+            const isMarker = Block.list(line) !== null
+            if (isMarker && cols < minimum) {
+              minimum = cols
             }
-            pending.push({ entry, columns, marker })
+            pending.push({ line, cols, isMarker })
             cursor++
           }
-          for (const currentItem of pending) {
-            const limit = currentItem.columns >= minimum ? minimum : level + 2
+          for (const item of pending) {
             let columns = 0
             let index = 0
-            while (index < currentItem.entry.length && columns < limit) {
-              columns += currentItem.entry[index] === '\t' ? 2 : 1
+            while (
+              index < item.line.length && columns < (item.cols >= minimum ? minimum : level + 2)
+            ) {
+              columns += item.line[index] === '\t' ? 2 : 1
               index++
             }
             buffer.push(
-              currentItem.marker || currentItem.columns >= minimum
-                ? currentItem.entry.slice(index)
-                : currentItem.entry.slice(index).replace(/^[ \t]+/, '')
+              item.isMarker || item.cols >= minimum
+                ? item.line.slice(index)
+                : item.line.slice(index).replace(/^[ \t]+/, '')
             )
           }
           items.push({
-            children: Block.parse(buffer.join('\n'), depth + 1).filter(
-              (entry) => entry.type === 'paragraph' || entry.type === 'list'
+            children: Block.parse(buffer.join('\n'), depth + 1).filter((node) =>
+              node.type === 'paragraph' || node.type === 'list'
             )
           })
         }
@@ -166,14 +180,14 @@ export default class Block {
       }
       const paragraph: string[] = []
       while (cursor < lines.length) {
-        const entry = lines[cursor] ?? ''
+        const line = lines[cursor] ?? ''
         if (
-          entry.trim().length === 0 || Block.fence(entry) !== null ||
-          /^[ \t]*>(?:[ \t].*|$)/.test(entry) || Block.list(entry) !== null
+          line.trim().length === 0 || Block.fence(line) !== null ||
+          /^[ \t]*>(?:[ \t].*|$)/.test(line) || Block.list(line) !== null
         ) {
           break
         }
-        paragraph.push(entry.replace(/^[ \t]+/, ''))
+        paragraph.push(line.replace(/^[ \t]+/, ''))
         cursor++
       }
       blocks.push({ type: 'paragraph', children: Inline.parse(paragraph.join('\n')) })

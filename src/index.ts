@@ -3,28 +3,30 @@ import Block from '@app/block.ts'
 import Render from '@app/render.ts'
 
 /**
- * Main parser and renderer class.
- * @description Parses ChatMark strings into AST or HTML output.
+ * Main ChatMark parser class.
+ * @description Provides parsing and HTML rendering methods.
  */
 export default class Chatmark {
   /**
-   * Convert markdown string to HTML.
-   * @description Parses input blocks and renders HTML string.
-   * @param markdown - Input markdown text
+   * Parse markup to HTML.
+   * @description Converts chat markup string to HTML output.
+   * @param source - Chat markup to render
    * @returns Rendered HTML string
    */
-  static html(markdown: string): string {
-    return Chatmark.parse(markdown).children.map((block) => Render.block(block)).join('\n')
+  static html(source: string): string {
+    return Chatmark.parse(source)
+      .children.map((block) => Render.block(block))
+      .join('\n')
   }
 
   /**
-   * Parse markdown string to AST.
-   * @description Parses input blocks into a root document node.
-   * @param markdown - Input markdown text
-   * @returns Parsed document AST node
+   * Parse markup to AST.
+   * @description Converts chat markup string to document AST.
+   * @param source - Chat markup to parse
+   * @returns Parsed document node
    */
-  static parse(markdown: string): Types.ChatmarkDocument {
-    return { type: 'document', children: Block.parse(markdown) }
+  static parse(source: string): Types.ChatmarkDocument {
+    return { type: 'document', children: Block.parse(source) }
   }
 }
 
