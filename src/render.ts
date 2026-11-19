@@ -1,14 +1,14 @@
 import type * as Types from '@app/types.ts'
 
 /**
- * HTML renderer for AST nodes.
- * @description Converts parsed block and inline nodes to HTML.
+ * HTML rendering engine.
+ * @description Converts AST nodes to HTML output strings.
  */
 export default class Render {
   /**
    * Render block node to HTML.
-   * @description Formats paragraph, blockquote, codeblock, or list element.
-   * @param element - Block AST node
+   * @description Converts block AST node to HTML string.
+   * @param element - Block node to render
    * @returns Rendered HTML string
    */
   static block(element: Types.ChatmarkBlock): string {
@@ -28,26 +28,24 @@ export default class Render {
     return `<${tagname}${
       element.ordered && element.start !== 1 ? ` start="${element.start}"` : ''
     }>\n${
-      element.items
-        .map((entry) => {
-          const first = entry.children[0]
-          const leading = first === undefined
-            ? ''
-            : first.type === 'paragraph'
-            ? Render.inlines(first.children)
-            : Render.block(first)
-          const trailing = entry.children.slice(1).map((child) => Render.block(child)).join('\n')
-          return `<li>${trailing.length > 0 ? `${leading}\n${trailing}` : leading}</li>`
-        })
-        .join('\n')
+      element.items.map((entry) => {
+        const first = entry.children[0]
+        const leading = first === undefined
+          ? ''
+          : first.type === 'paragraph'
+          ? Render.inlines(first.children)
+          : Render.block(first)
+        const trailing = entry.children.slice(1).map((child) => Render.block(child)).join('\n')
+        return `<li>${trailing.length > 0 ? `${leading}\n${trailing}` : leading}</li>`
+      }).join('\n')
     }\n</${tagname}>`
   }
 
   /**
    * Escape HTML special characters.
-   * @description Replaces ampersands, angle brackets, and quotes with entities.
-   * @param input - Raw string to escape
-   * @returns Escaped HTML string
+   * @description Replaces ampersand, brackets, and quotes.
+   * @param input - String to escape
+   * @returns Escaped HTML-safe string
    */
   static escape(input: string): string {
     return input.replace(
@@ -58,9 +56,9 @@ export default class Render {
 
   /**
    * Render inline nodes to HTML.
-   * @description Traverses inline node stack to build HTML markup.
-   * @param nodes - Array of inline AST nodes
-   * @returns Rendered inline HTML string
+   * @description Converts inline AST nodes to HTML string.
+   * @param nodes - Inline nodes to render
+   * @returns Rendered HTML string
    */
   static inlines(nodes: Types.ChatmarkInline[]): string {
     const stack: Array<Types.ChatmarkInline | string> = [...nodes].reverse()
@@ -76,6 +74,12 @@ export default class Render {
       } else if (element.type === 'mention') {
         const escaped = Render.escape(element.value)
         result.push(`<span class="chatmark-mention" data-mention="${escaped}">@${escaped}</span>`)
+      } else if (element.type === 'channel') {
+        const escaped = Render.escape(element.value)
+        result.push(`<span class="chatmark-channel" data-channel="${escaped}">#${escaped}</span>`)
+      } else if (element.type === 'filepath') {
+        const escaped = Render.escape(element.value)
+        result.push(`<span class="chatmark-filepath" data-filepath="${escaped}">${escaped}</span>`)
       } else if (
         element.type === 'strong' || element.type === 'emphasis' || element.type === 'strike'
       ) {

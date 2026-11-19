@@ -6,7 +6,7 @@
 
 ## What is ChatMark?
 
-ChatMark is a chat markup parser and HTML renderer. It parses paragraphs, blockquotes, fenced code blocks, and lists, with inline support for strong, emphasis, strikethrough, code, mentions, autolinks, and line breaks.
+ChatMark is a chat markup parser and HTML renderer. It parses paragraphs, blockquotes, fenced code blocks, and lists, with inline support for strong, emphasis, strikethrough, code, mentions, channels, filepaths, autolinks, and line breaks.
 
 ## Installation
 
@@ -115,6 +115,8 @@ console.log(doc)
 | Ordered list      | Keeps `start` when not `1`.                                                                                              |
 | Fenced code block | Takes the first word after the fence as `lang`.                                                                          |
 | Mention           | Matches `@` followed by `3` to `35` characters of `a-z`, `0-9`, `.`, or `_` (at most one `.` and one `_`, no outer `.`). |
+| Channel           | Matches `#` followed by `1` to `80` characters of `a-z`, `0-9`, `.`, `_`, or `-`.                                        |
+| Filepath          | Matches `/path/to/file` or `C:\path\to\file` up to `4096` characters.                                                    |
 | Autolink          | Matches valid `http://` and `https://` URLs up to `2048` characters.                                                     |
 
 ## API
@@ -127,20 +129,22 @@ console.log(doc)
 
 **Returns:** `string`.
 
-| Element           | Syntax                     | Output                                                                |
-| ----------------- | -------------------------- | --------------------------------------------------------------------- |
-| Paragraph         | `text`                     | `<p>text</p>`                                                         |
-| Blockquote        | `> quote`                  | `<blockquote>\n<p>quote</p>\n</blockquote>`                           |
-| Fenced code block | ` ```lang `                | `<pre><code class="chatmark-codeblock-lang">...</code></pre>`         |
-| Bullet list       | `- item`                   | `<ul>\n<li>item</li>\n</ul>`                                          |
-| Ordered list      | `1. item`                  | `<ol>\n<li>item</li>\n</ol>`                                          |
-| Strong            | `*text*` or `**text**`     | `<strong>text</strong>`                                               |
-| Emphasis          | `_text_` or `__text__`     | `<em>text</em>`                                                       |
-| Strikethrough     | `~text~` or `~~text~~`     | `<del>text</del>`                                                     |
-| Inline code       | `` `code` ``               | `<code>code</code>`                                                   |
-| Mention           | `@handle`                  | `<span class="chatmark-mention" data-mention="handle">@handle</span>` |
-| Autolink          | `https://example.com`      | `<a href="https://example.com">https://example.com</a>`               |
-| Hard line break   | Two trailing spaces or `\` | `<br />\n`                                                            |
+| Element           | Syntax                     | Output                                                                               |
+| ----------------- | -------------------------- | ------------------------------------------------------------------------------------ |
+| Paragraph         | `text`                     | `<p>text</p>`                                                                        |
+| Blockquote        | `> quote`                  | `<blockquote>\n<p>quote</p>\n</blockquote>`                                          |
+| Fenced code block | ` ```lang `                | `<pre><code class="chatmark-codeblock-lang">...</code></pre>`                        |
+| Bullet list       | `- item`                   | `<ul>\n<li>item</li>\n</ul>`                                                         |
+| Ordered list      | `1. item`                  | `<ol>\n<li>item</li>\n</ol>`                                                         |
+| Strong            | `*text*` or `**text**`     | `<strong>text</strong>`                                                              |
+| Emphasis          | `_text_` or `__text__`     | `<em>text</em>`                                                                      |
+| Strikethrough     | `~text~` or `~~text~~`     | `<del>text</del>`                                                                    |
+| Inline code       | `` `code` ``               | `<code>code</code>`                                                                  |
+| Mention           | `@handle`                  | `<span class="chatmark-mention" data-mention="handle">@handle</span>`                |
+| Channel           | `#channel`                 | `<span class="chatmark-channel" data-channel="channel">#channel</span>`              |
+| Filepath          | `/path/to/file`            | `<span class="chatmark-filepath" data-filepath="/path/to/file">/path/to/file</span>` |
+| Autolink          | `https://example.com`      | `<a href="https://example.com">https://example.com</a>`                              |
+| Hard line break   | Two trailing spaces or `\` | `<br />\n`                                                                           |
 
 ### `Chatmark.parse(source)`
 
@@ -162,7 +166,14 @@ interface ChatmarkParagraph {
 }
 
 interface ChatmarkItem {
-  children: ChatmarkParagraph[]
+  children: Array<ChatmarkParagraph | ChatmarkListBlock>
+}
+
+interface ChatmarkListBlock {
+  type: 'list'
+  ordered: boolean
+  start: number
+  items: ChatmarkItem[]
 }
 
 type ChatmarkBlock =
@@ -176,12 +187,7 @@ type ChatmarkBlock =
       lang: string
       code: string
     }
-  | {
-      type: 'list'
-      ordered: boolean
-      start: number
-      items: ChatmarkItem[]
-    }
+  | ChatmarkListBlock
 
 type ChatmarkInline =
   | {
@@ -190,6 +196,14 @@ type ChatmarkInline =
     }
   | {
       type: 'mention'
+      value: string
+    }
+  | {
+      type: 'channel'
+      value: string
+    }
+  | {
+      type: 'filepath'
       value: string
     }
   | {

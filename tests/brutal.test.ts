@@ -1,6 +1,45 @@
 import * as Assert from '@std/assert'
 import Chatmark from '@app/index.ts'
 
+Deno.test('brutal - channel mentions', () => {
+  Assert.assertEquals(
+    Chatmark.html('Post in #general'),
+    '<p>Post in <span class="chatmark-channel" data-channel="general">#general</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('#a'),
+    '<p><span class="chatmark-channel" data-channel="a">#a</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('#dev-team'),
+    '<p><span class="chatmark-channel" data-channel="dev-team">#dev-team</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('#bug.reports'),
+    '<p><span class="chatmark-channel" data-channel="bug.reports">#bug.reports</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('#feature_requests'),
+    '<p><span class="chatmark-channel" data-channel="feature_requests">#feature_requests</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('See #bug-reports and #feature-requests'),
+    '<p>See <span class="chatmark-channel" data-channel="bug-reports">#bug-reports</span> and <span class="chatmark-channel" data-channel="feature-requests">#feature-requests</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('#123invalid'),
+    '<p>#123invalid</p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('#'),
+    '<p>#</p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('# very-long-channel-name-here'),
+    '<p># very-long-channel-name-here</p>'
+  )
+})
+
 Deno.test('brutal - complex nested syntax and indentation', () => {
   const input = [
     '- *bold*',
@@ -31,6 +70,63 @@ Deno.test('brutal - complex nested syntax and indentation', () => {
     '<blockquote>\n<p>quoted</p>\n<blockquote>\n<p><em>nested quote</em></p>\n</blockquote>'
   )
   Assert.assertStringIncludes(html, '<ul>\n<li>list in quote</li>\n</ul>')
+})
+
+Deno.test('brutal - file paths', () => {
+  Assert.assertEquals(
+    Chatmark.html('/home/user/file.ts'),
+    '<p><span class="chatmark-filepath" data-filepath="/home/user/file.ts">/home/user/file.ts</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('/tmp/test-file.go'),
+    '<p><span class="chatmark-filepath" data-filepath="/tmp/test-file.go">/tmp/test-file.go</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('/path/to/file_with_underscores.ts'),
+    '<p><span class="chatmark-filepath" data-filepath="/path/to/file_with_underscores.ts">/path/to/file_with_underscores.ts</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('/path/to/file(1).ts'),
+    '<p><span class="chatmark-filepath" data-filepath="/path/to/file(1).ts">/path/to/file(1).ts</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('Check /usr/local/bin/script.sh'),
+    '<p>Check <span class="chatmark-filepath" data-filepath="/usr/local/bin/script.sh">/usr/local/bin/script.sh</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('"/Users/neb/Downloads/file (1).ts"'),
+    '<p><span class="chatmark-filepath" data-filepath="/Users/neb/Downloads/file (1).ts">/Users/neb/Downloads/file (1).ts</span></p>'
+  )
+})
+
+Deno.test('brutal - mention with dash', () => {
+  Assert.assertEquals(
+    Chatmark.html('@skill-name'),
+    '<p><span class="chatmark-mention" data-mention="skill-name">@skill-name</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('@my-skill-v2'),
+    '<p><span class="chatmark-mention" data-mention="my-skill-v2">@my-skill-v2</span></p>'
+  )
+})
+
+Deno.test('brutal - mixed syntax combinations', () => {
+  Assert.assertEquals(
+    Chatmark.html('*#channel* and _@mention_'),
+    '<p><strong><span class="chatmark-channel" data-channel="channel">#channel</span></strong> and <em><span class="chatmark-mention" data-mention="mention">@mention</span></em></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('~#dev-team~ and `@skill-name`'),
+    '<p><del><span class="chatmark-channel" data-channel="dev-team">#dev-team</span></del> and <code>@skill-name</code></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('/home/user/file.ts and #general'),
+    '<p><span class="chatmark-filepath" data-filepath="/home/user/file.ts">/home/user/file.ts</span> and <span class="chatmark-channel" data-channel="general">#general</span></p>'
+  )
+  Assert.assertEquals(
+    Chatmark.html('**https://example.com/path** and /file.ts'),
+    '<p><strong><a href="https://example.com/path">https://example.com/path</a></strong> and <span class="chatmark-filepath" data-filepath="/file.ts">/file.ts</span></p>'
+  )
 })
 
 Deno.test('brutal - mixed syntax conflict', () => {

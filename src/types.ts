@@ -1,132 +1,170 @@
-/** Delimiter data for span parsing. */
+/** Delimiter tracking for formatting spans */
 export interface ChatmarkDelimiter {
-  /** Token type identifier */
+  /** Token character type */
   token: ChatmarkToken
-  /** Index in segments */
+  /** Index in segments array */
   entry: number
-  /** Token length */
+  /** Run length of delimiter */
   length: number
-  /** True when opening */
+  /** True if can open span */
   opens: boolean
-  /** True when closing */
+  /** True if can close span */
   closes: boolean
-  /** Previous delimiter link */
+  /** Previous delimiter in chain */
   prior: ChatmarkDelimiter | undefined
-  /** Next delimiter link */
+  /** Next delimiter in chain */
   after: ChatmarkDelimiter | undefined
 }
 
-/** Root document structure. */
+/** Root document node */
 export interface ChatmarkDocument {
-  /** Block type identifier */
+  /** Document type identifier */
   type: 'document'
-  /** Child blocks */
+  /** Parsed block children */
   children: ChatmarkBlock[]
 }
 
-/** List item structure. */
+/** List item container */
 export interface ChatmarkItem {
-  /** List item children */
+  /** Item content nodes */
   children: Array<ChatmarkParagraph | ChatmarkListBlock>
 }
 
-/** List block configuration. */
+/** List marker metadata */
 export interface ChatmarkList {
-  /** True if ordered */
+  /** True if ordered list */
   ordered: boolean
-  /** Start index */
+  /** Starting number */
   start: number
-  /** Content text */
+  /** Item content text */
   content: string
 }
 
-/** Block list structure. */
+/** List block node */
 export interface ChatmarkListBlock {
-  /** Block type identifier */
+  /** List type identifier */
   type: 'list'
-  /** True if ordered */
+  /** True if ordered list */
   ordered: boolean
-  /** Start index */
+  /** Starting number */
   start: number
-  /** List items */
+  /** List item nodes */
   items: ChatmarkItem[]
 }
 
-/** Paragraph block structure. */
+/** Paragraph block node */
 export interface ChatmarkParagraph {
-  /** Block type identifier */
+  /** Paragraph type identifier */
   type: 'paragraph'
-  /** Paragraph children */
+  /** Inline content nodes */
   children: ChatmarkInline[]
 }
 
-/** Parser slice helper. */
+/** Pending line in list parsing */
+export interface ChatmarkPendingLine {
+  /** Raw line text */
+  line: string
+  /** Indentation columns */
+  cols: number
+  /** True if list marker */
+  isMarker: boolean
+}
+
+/** Match result slice */
 export interface ChatmarkSlice {
-  /** Sliced value */
+  /** Matched value string */
   value: string
-  /** Limit index */
+  /** End position index */
   limit: number
 }
 
-/** Union of block types. */
+/** Stack frame for nesting */
+export interface ChatmarkStackFrame {
+  /** Child inline nodes */
+  children: ChatmarkInline[]
+  /** Closing position index */
+  finish: number
+}
+
+/** Wrapper type mapping */
+export interface ChatmarkWrapper {
+  /** Wrapper span type */
+  type: 'strong' | 'emphasis' | 'strike'
+  /** Closing position index */
+  finish: number
+}
+
+/** Union of all block node types */
 export type ChatmarkBlock =
   | ChatmarkParagraph
   | {
-    /** Block type identifier */
+    /** Blockquote type identifier */
     type: 'blockquote'
-    /** Quoted child blocks */
+    /** Nested block children */
     children: ChatmarkBlock[]
   }
   | {
-    /** Block type identifier */
+    /** Codeblock type identifier */
     type: 'codeblock'
     /** Language identifier */
     lang: string
-    /** Code content */
+    /** Code content string */
     code: string
   }
   | ChatmarkListBlock
 
-/** Union of inline types. */
+/** Union of all inline node types */
 export type ChatmarkInline =
   | {
-    /** Inline type identifier */
+    /** Text type identifier */
     type: 'text'
-    /** Text content */
+    /** Text content string */
     value: string
   }
   | {
-    /** Inline type identifier */
+    /** Mention type identifier */
     type: 'mention'
-    /** Mentioned handle */
+    /** Mention handle value */
     value: string
   }
   | {
-    /** Inline type identifier */
+    /** Channel type identifier */
+    type: 'channel'
+    /** Channel name value */
+    value: string
+  }
+  | {
+    /** Filepath type identifier */
+    type: 'filepath'
+    /** File path value */
+    value: string
+  }
+  | {
+    /** Strong type identifier */
     type: 'strong'
-    /** Strong child nodes */
+    /** Bold content nodes */
     children: ChatmarkInline[]
   }
   | {
-    /** Inline type identifier */
+    /** Emphasis type identifier */
     type: 'emphasis'
-    /** Emphasis child nodes */
+    /** Italic content nodes */
     children: ChatmarkInline[]
   }
   | {
-    /** Inline type identifier */
+    /** Strike type identifier */
     type: 'strike'
-    /** Strikethrough child nodes */
+    /** Strikethrough content nodes */
     children: ChatmarkInline[]
   }
   | {
-    /** Inline type identifier */
+    /** Code type identifier */
     type: 'code'
-    /** Code span content */
+    /** Code content string */
     value: string
   }
   | {
-    /** Inline type identifier */
+    /** Autolink type identifier */
     type: 'autolink'
     /** Link target URL */
     href: string
@@ -134,9 +172,9 @@ export type ChatmarkInline =
     text: string
   }
   | {
-    /** Inline type identifier */
+    /** Break type identifier */
     type: 'break'
   }
 
-/** Token type characters. */
+/** Token character type union */
 export type ChatmarkToken = '*' | '_' | '~'

@@ -1,77 +1,105 @@
 import type * as Types from '@app/types.ts'
 
 /**
- * Inline-level parser for ChatMark syntax.
- * @description Parses formatting spans, code, mentions, autolinks, and breaks.
+ * Inline-level markdown parser.
+ * @description Parses formatting, code, mentions, and links.
  */
 export default class Inline {
   /**
-   * Parse markdown into inline nodes.
-   * @description Tokenizes inline elements and resolves delimiter pairs.
-   * @param markdown - Raw inline markdown text
+   * Balance parentheses in path.
+   * @description Removes trailing punctuation and unmatched brackets.
+   * @param path - Input path to balance
+   * @param minLen - Minimum length to preserve
+   * @returns Balanced path string
+   */
+  static balanceBrackets(path: string, minLen = 1): string {
+    let balanced = path
+    let balanceDepth = 0
+    for (const char of balanced) {
+      if (char === '(') {
+        balanceDepth++
+      } else if (char === ')') {
+        balanceDepth--
+      }
+    }
+    while (balanced.length > minLen) {
+      const stripped = balanced.replace(/[.,;:!?']+$/, '')
+      if (stripped !== balanced) {
+        balanced = stripped
+      } else if (balanced.endsWith(')') && balanceDepth < 0) {
+        balanced = balanced.slice(0, -1)
+        balanceDepth++
+      } else {
+        break
+      }
+    }
+    return balanced
+  }
+
+  /**
+   * Parse inline markdown elements.
+   * @description Extracts formatting spans, code, and links.
+   * @param markdown - Input inline markdown
    * @returns Array of parsed inline nodes
    */
   static parse(markdown: string): Types.ChatmarkInline[] {
-    const source = markdown.replace(/\n[ \t]*/g, '\n').replace(/(?<![ \t])[ \t]+$/, '')
+    const src = markdown.replace(/\n[ \t]*/g, '\n').replace(/(?<![ \t])[ \t]+$/, '')
     const segments: Types.ChatmarkInline[] = []
     const delimiters: Types.ChatmarkDelimiter[] = []
     let origin: Types.ChatmarkDelimiter | undefined
     let latest: Types.ChatmarkDelimiter | undefined
     let cursor = 0
-    let scanned = -1
+    let backtickEnd = -1
     const backticks = new Map<number, number[]>()
     const check = (token: Types.ChatmarkToken, length = 1): boolean =>
       delimiters.some((delimiter) => delimiter.token === token && delimiter.length === length)
-    while (cursor < source.length) {
-      const symbol = source[cursor] ?? ''
-      if (symbol === '\n') {
-        const prior = segments[segments.length - 1]
-        const broken = prior?.type === 'text' && prior.value.endsWith('  ')
-        if (prior?.type === 'text' && broken) {
-          prior.value = prior.value.replace(/(?<! ) +$/, '')
+    while (cursor < src.length) {
+      const char = src[cursor] ?? ''
+      if (char === '\n') {
+        const prev = segments[segments.length - 1]
+        const hardBreak = prev?.type === 'text' && prev.value.endsWith('  ')
+        if (prev?.type === 'text' && hardBreak) {
+          prev.value = prev.value.replace(/(?<! ) +$/, '')
         }
-        segments.push(broken ? { type: 'break' } : { type: 'text', value: '\n' })
+        segments.push(hardBreak ? { type: 'break' } : { type: 'text', value: '\n' })
         cursor++
         continue
       }
-      if (symbol === '\\') {
-        const following = source[cursor + 1] ?? ''
-        const escaped = following === '\n' ||
-          (following.length > 0 && /[!-/:-@[-`{-~]/.test(following))
+      if (char === '\\') {
+        const next = src[cursor + 1] ?? ''
+        const escaped = next === '\n' || (next.length > 0 && /[!-/:-@[-`{-~]/.test(next))
         segments.push(
-          following === '\n'
-            ? { type: 'break' }
-            : { type: 'text', value: escaped ? following : '\\' }
+          next === '\n' ? { type: 'break' } : { type: 'text', value: escaped ? next : '\\' }
         )
         cursor += escaped ? 2 : 1
         continue
       }
-      if (symbol === '`') {
-        const length = Inline.series(source, cursor, '`').length
-        if (cursor > scanned) {
+      if (char === '`') {
+        const length = Inline.series(src, cursor, '`').length
+        if (cursor > backtickEnd) {
           backticks.clear()
-          let pointer = cursor + length
-          while (pointer < source.length && source[pointer] !== '\n') {
-            if (source[pointer] === '`') {
-              const runlen = Inline.series(source, pointer, '`').length
-              const existing = backticks.get(runlen)
+          let scanPos = cursor + length
+          while (scanPos < src.length && src[scanPos] !== '\n') {
+            if (src[scanPos] === '`') {
+              const runLength = Inline.series(src, scanPos, '`').length
+              const existing = backticks.get(runLength)
               if (existing !== undefined) {
-                existing.push(pointer)
+                existing.push(scanPos)
               } else {
-                backticks.set(runlen, [pointer])
+                backticks.set(runLength, [scanPos])
               }
-              pointer += runlen
+              scanPos += runLength
               continue
             }
-            pointer++
+            scanPos++
           }
-          scanned = pointer
+          backtickEnd = scanPos
         }
         const closing = backticks.get(length)?.find((position) => position >= cursor + length)
         if (closing !== undefined) {
           segments.push({
             type: 'code',
-            value: source.slice(cursor + length, closing).replace(/^ (?! +$)(.*) $/, '$1')
+            value: src.slice(cursor + length, closing).replace(/^ (?! +$)(.*) $/, '$1')
           })
           cursor = closing + length
         } else {
@@ -80,15 +108,63 @@ export default class Inline {
         }
         continue
       }
-      if (symbol === '@' || symbol === 'h' || symbol === 'H') {
+      if (char === '#') {
+        if (cursor === 0 || /[\s([<{'"*_~,:;!?/@#]/.test(src[cursor - 1] ?? '')) {
+          const buffer = src.slice(cursor, cursor + 85)
+          let channelName = /^#([a-z][a-z0-9._-]*)/.exec(buffer)?.[1] ?? ''
+          channelName = channelName.replace(/[._-]+$/, '')
+          if (channelName.length >= 1 && channelName.length <= 80) {
+            const trailing = buffer[1 + channelName.length] ?? ''
+            if (!/[a-zA-Z0-9#]/.test(trailing)) {
+              segments.push({ type: 'channel', value: channelName })
+              cursor += 1 + channelName.length
+              continue
+            }
+          }
+        }
+      }
+      if (char === '/') {
+        if (cursor === 0 || /[\s([<{'"*_~,:;!?@#]/.test(src[cursor - 1] ?? '')) {
+          if (src[cursor - 1] !== ':') {
+            const buffer = src.slice(cursor, cursor + 4096)
+            const match = /^\/(?!\/)[a-zA-Z0-9._()\/-]+/.exec(buffer)
+            if (match && match[0].length > 1 && match[0].length <= 4096) {
+              const path = Inline.balanceBrackets(match[0], 1)
+              if (path.length > 1) {
+                segments.push({ type: 'filepath', value: path })
+                cursor += path.length
+                continue
+              }
+            }
+          }
+        }
+      }
+      if (char === '"') {
+        const next = src[cursor + 1]
+        if (
+          next === '/' || (next !== undefined && /^[A-Z]$/.test(next) && src[cursor + 2] === ':')
+        ) {
+          const quoteEnd = src.indexOf('"', cursor + 1)
+          if (quoteEnd !== -1) {
+            const path = src.slice(cursor + 1, quoteEnd)
+            if (path.length > 0 && path.length <= 4096) {
+              segments.push({ type: 'filepath', value: path })
+              cursor = quoteEnd + 1
+              continue
+            }
+          }
+        }
+      }
+      if (char === '@' || char === 'h' || char === 'H') {
         let match: Types.ChatmarkSlice | undefined
-        if (cursor === 0 || /[\s([<{'"*_~,:;!?/]/.test(source[cursor - 1] ?? '')) {
-          if (symbol === '@') {
-            const buffer = source.slice(cursor, cursor + 40)
-            let handle = /^@([a-z0-9._]+)/.exec(buffer)?.[1] ?? ''
-            const count = (target: string, character: string): number =>
-              target.split(character).length - 1
+        if (cursor === 0 || /[\s([<{'"*_~,:;!?/]/.test(src[cursor - 1] ?? '')) {
+          if (char === '@') {
+            const buffer = src.slice(cursor, cursor + 40)
+            let handle = /^@([a-z0-9._-]+)/.exec(buffer)?.[1] ?? ''
             if (handle.endsWith('.')) {
+              handle = handle.slice(0, -1)
+            }
+            if (handle.endsWith('-')) {
               handle = handle.slice(0, -1)
             }
             let shift = 1
@@ -112,48 +188,52 @@ export default class Inline {
             if (handle.endsWith('.')) {
               handle = handle.slice(0, -1)
             }
-            const opened = check('_', 1) || check('_', 2)
+            if (handle.endsWith('-')) {
+              handle = handle.slice(0, -1)
+            }
             const trailing = buffer[1 + handle.length] ?? ''
-            const following = buffer[1 + handle.length + (trailing === '_' ? shift : 1)] ?? ''
+            const next = buffer[1 + handle.length + (trailing === '_' ? shift : 1)] ?? ''
+            const opened = check('_', 1) || check('_', 2)
+            const count = (symbol: string): number => handle.split(symbol).length - 1
             if (
-              handle.length >= 3 && handle.length <= 35 && !handle.startsWith('.') &&
-              !handle.endsWith('.') && count(handle, '.') <= 1 && count(handle, '_') <= 1 &&
+              handle.length >= 3 && handle.length <= 35 &&
+              !handle.startsWith('.') && !handle.startsWith('-') &&
+              !handle.endsWith('.') && !handle.endsWith('-') &&
+              count('.') <= 1 && count('_') <= 1 && count('-') <= 3 &&
               !/[a-zA-Z0-9@]/.test(trailing) &&
-              !(trailing === '.' &&
-                (/[a-zA-Z0-9@.]/.test(following) || (following === '_' && !opened))) &&
-              !(trailing === '_' &&
-                (/[a-zA-Z0-9@_]/.test(following) || (following === '.' && !opened)))
+              !(trailing === '.' && (/[a-zA-Z0-9@.]/.test(next) || (next === '_' && !opened))) &&
+              !(trailing === '_' && (/[a-zA-Z0-9@_]/.test(next) || (next === '.' && !opened)))
             ) {
               match = { value: handle, limit: cursor + 1 + handle.length }
             }
           } else {
             let target =
-              /^https?:\/\/[^\s<>"{}|\\^`\p{Cc}]+/iu.exec(source.slice(cursor, cursor + 2080))
-                ?.[0] ?? ''
+              /^https?:\/\/[^\s<>"{}|\\^`\p{Cc}]+/iu.exec(src.slice(cursor, cursor + 2080))?.[0] ??
+                ''
             if (target.length > 0) {
-              let round = 0
-              let square = 0
-              for (const character of target) {
-                if (character === '(') {
-                  round++
-                } else if (character === ')') {
-                  round--
-                } else if (character === '[') {
-                  square++
-                } else if (character === ']') {
-                  square--
+              let roundCount = 0
+              let squareCount = 0
+              for (const symbol of target) {
+                if (symbol === '(') {
+                  roundCount++
+                } else if (symbol === ')') {
+                  roundCount--
+                } else if (symbol === '[') {
+                  squareCount++
+                } else if (symbol === ']') {
+                  squareCount--
                 }
               }
               while (target.length > 0) {
                 const stripped = target.replace(/(?:&[a-zA-Z][a-zA-Z0-9]*;|[?!.,:;'])+$/, '')
                 if (stripped !== target) {
                   target = stripped
-                } else if (target.endsWith(')') && round < 0) {
+                } else if (target.endsWith(')') && roundCount < 0) {
                   target = target.slice(0, -1)
-                  round++
-                } else if (target.endsWith(']') && square < 0) {
+                  roundCount++
+                } else if (target.endsWith(']') && squareCount < 0) {
                   target = target.slice(0, -1)
-                  square++
+                  squareCount++
                 } else if (/(?<!\*)\*\*$/.test(target) && check('*', 2)) {
                   target = target.slice(0, -2)
                 } else if (/(?<!\*)\*$/.test(target) && check('*')) {
@@ -174,13 +254,17 @@ export default class Inline {
                 ? /^https?:\/\/(?:\[([0-9a-fA-F:]+)\]|([a-zA-Z0-9-\u00a0-\uffff.]+))(?::(\d{1,5}))?(?:[/?#][^\s]*)?$/i
                   .exec(target)
                 : null
-              const portnum = parsed?.[3] !== undefined ? Number.parseInt(parsed[3], 10) : 80
-              if (parsed !== null && portnum >= 1 && portnum <= 65535) {
+              if (
+                parsed !== null &&
+                (parsed[3] === undefined
+                  ? true
+                  : Number.parseInt(parsed[3], 10) >= 1 && Number.parseInt(parsed[3], 10) <= 65535)
+              ) {
                 if (parsed[1] !== undefined) {
                   const parts = parsed[1].split('::')
-                  const groups = parts.flatMap((
-                    section
-                  ) => (section.length > 0 ? section.split(':') : []))
+                  const groups = parts.flatMap((section) =>
+                    section.length > 0 ? section.split(':') : []
+                  )
                   if (
                     !parsed[1].includes(':::') && !/^:(?!:)|(?<!:):$/.test(parsed[1]) &&
                     parts.length <= 2 && groups.every((group) =>
@@ -208,7 +292,7 @@ export default class Inline {
         }
         if (match !== undefined) {
           segments.push(
-            symbol === '@' ? { type: 'mention', value: match.value } : {
+            char === '@' ? { type: 'mention', value: match.value } : {
               type: 'autolink',
               href: match.value.toWellFormed().replace(
                 /(?!%[0-9A-Fa-f]{2})[^0-9A-Za-z;,/?:@&=+$\-_.!~*'()#[\]]/gu,
@@ -221,39 +305,37 @@ export default class Inline {
           continue
         }
       }
-      if (symbol === '*' || symbol === '_' || symbol === '~') {
-        const series = Inline.series(source, cursor, symbol)
-        const before = source[cursor - 1] ?? ' '
-        const after = source[cursor + series.length] ?? ' '
+      if (char === '*' || char === '_' || char === '~') {
+        const run = Inline.series(src, cursor, char)
+        const before = src[cursor - 1] ?? ' '
+        const after = src[cursor + run.length] ?? ' '
         const leading = /[!-/:-@[-`{-~\p{P}\p{S}]/u.test(before)
         const trailing = /[!-/:-@[-`{-~\p{P}\p{S}]/u.test(after)
-        const opens = /\s/.test(after) === false &&
-          (trailing === false || /\s/.test(before) || leading)
-        const closes = /\s/.test(before) === false &&
-          (leading === false || /\s/.test(after) || trailing)
-        if (series.length > 2 || (!opens && !closes)) {
-          segments.push({ type: 'text', value: series })
-          cursor += series.length
+        const opens = !/\s/.test(after) && (!trailing || /\s/.test(before) || leading)
+        const closes = !/\s/.test(before) && (!leading || /\s/.test(after) || trailing)
+        if (run.length > 2 || (!opens && !closes)) {
+          segments.push({ type: 'text', value: run })
+          cursor += run.length
           continue
         }
         const delimiter: Types.ChatmarkDelimiter = {
-          token: symbol as Types.ChatmarkToken,
+          token: char as Types.ChatmarkToken,
           entry: segments.length,
-          length: series.length,
-          opens: symbol === '_' ? opens && (!closes || leading) : opens,
-          closes: symbol === '_' ? closes && (!opens || trailing) : closes,
+          length: run.length,
+          opens: char === '_' ? opens && (!closes || leading) : opens,
+          closes: char === '_' ? closes && (!opens || trailing) : closes,
           prior: latest,
           after: undefined
         }
-        segments.push({ type: 'text', value: series })
+        segments.push({ type: 'text', value: run })
         let matched = false
         if (delimiter.closes) {
-          for (let pointer = delimiters.length - 1; pointer >= 0; pointer--) {
+          for (let index = delimiters.length - 1; index >= 0; index--) {
             if (
-              delimiters[pointer]?.token === delimiter.token &&
-              delimiters[pointer]?.length === delimiter.length
+              delimiters[index]?.token === delimiter.token &&
+              delimiters[index]?.length === delimiter.length
             ) {
-              delimiters.length = pointer
+              delimiters.length = index
               matched = true
               break
             }
@@ -268,20 +350,48 @@ export default class Inline {
           origin = delimiter
         }
         latest = delimiter
-        cursor += series.length
+        cursor += run.length
         continue
       }
+      if (/^[A-Z]$/.test(char)) {
+        const next = src[cursor + 1]
+        if (next === ':' && (src[cursor + 2] === '\\' || src[cursor + 2] === '/')) {
+          if (cursor === 0 || /[\s([<{'"*_~,:;!?@#]/.test(src[cursor - 1] ?? '')) {
+            const start = cursor
+            const buffer = src.slice(start, start + 4096)
+            const pathMatch = /^[A-Z]:[\/\\][a-zA-Z0-9._()\/\\-]+/.exec(buffer)
+            if (pathMatch && pathMatch[0].length <= 4096) {
+              const path = Inline.balanceBrackets(pathMatch[0], 3)
+              segments.push({ type: 'filepath', value: path })
+              cursor = start + path.length
+              continue
+            }
+          }
+        }
+      }
       let advance = cursor + 1
-      while (advance < source.length && '\\`*_~@hH\n'.includes(source[advance] ?? '') === false) {
+      while (advance < src.length) {
+        const symbol = src[advance] ?? ''
+        if ('\\`*_~@hH#/"\n'.includes(symbol)) {
+          break
+        }
+        if (
+          /^[A-Z]$/.test(symbol) && advance + 2 < src.length &&
+          src[advance + 1] === ':' &&
+          (src[advance + 2] === '/' || src[advance + 2] === '\\') &&
+          (advance === 0 || /[\s([<{'"*_~,:;!?@#]/.test(src[advance - 1] ?? ''))
+        ) {
+          break
+        }
         advance++
       }
-      segments.push({ type: 'text', value: source.slice(cursor, advance) })
+      segments.push({ type: 'text', value: src.slice(cursor, advance) })
       cursor = advance
     }
-    const wrappers = new Map<number, { type: 'strong' | 'emphasis' | 'strike'; finish: number }>()
+    const wrappers = new Map<number, Types.ChatmarkWrapper>()
     const bottoms = new Map<string, Types.ChatmarkDelimiter | undefined>()
     for (let closer = origin; closer !== undefined; closer = closer.after) {
-      if (closer.closes === false || closer.length === 0) {
+      if (!closer.closes || closer.length === 0) {
         continue
       }
       const bottom = bottoms.get(`${closer.token}${closer.length}`)
@@ -293,7 +403,7 @@ export default class Inline {
         opener = opener.prior
       }
       if (opener === undefined || opener === bottom) {
-        if (closer.opens === false) {
+        if (!closer.opens) {
           bottoms.set(`${closer.token}${closer.length}`, closer.prior)
         }
         continue
@@ -321,7 +431,7 @@ export default class Inline {
         closer.after.prior = opener.prior
       }
     }
-    const stack: Array<{ children: Types.ChatmarkInline[]; finish: number }> = [
+    const stack: Types.ChatmarkStackFrame[] = [
       { children: [], finish: segments.length }
     ]
     for (let index = 0; index < segments.length; index++) {
@@ -338,9 +448,9 @@ export default class Inline {
       const segment = segments[index]!
       if (segment.type !== 'text' || segment.value.length > 0) {
         const current = stack[stack.length - 1]!.children
-        const previous = current[current.length - 1]
-        if (segment.type === 'text' && previous?.type === 'text') {
-          previous.value += segment.value
+        const prev = current[current.length - 1]
+        if (segment.type === 'text' && prev?.type === 'text') {
+          prev.value += segment.value
         } else {
           current.push(segment)
         }
@@ -350,18 +460,18 @@ export default class Inline {
   }
 
   /**
-   * Extract consecutive identical characters.
-   * @description Scans input from position for repeated target character.
+   * Extract consecutive character run.
+   * @description Returns string of matching characters from position.
    * @param input - Source string to scan
    * @param position - Starting index position
-   * @param character - Target character to match
-   * @returns Substring of repeated characters
+   * @param character - Character to match
+   * @returns Consecutive matching characters
    */
   static series(input: string, position: number, character: string): string {
-    let cursor = position
-    while (cursor < input.length && input[cursor] === character) {
-      cursor++
+    let endPos = position
+    while (endPos < input.length && input[endPos] === character) {
+      endPos++
     }
-    return input.slice(position, cursor)
+    return input.slice(position, endPos)
   }
 }
