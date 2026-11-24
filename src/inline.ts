@@ -322,8 +322,16 @@ export default class Inline {
           token: char as Types.ChatmarkToken,
           entry: segments.length,
           length: run.length,
-          opens: char === '_' ? opens && (!closes || leading) : opens,
-          closes: char === '_' ? closes && (!opens || trailing) : closes,
+          opens: char === '_'
+            ? (delimiters.some((d) => d.token === '_' && d.length !== run.length)
+              ? opens
+              : opens && (!closes || leading))
+            : opens,
+          closes: char === '_'
+            ? (delimiters.some((d) => d.token === '_' && d.length !== run.length)
+              ? closes
+              : closes && (!opens || trailing))
+            : closes,
           prior: latest,
           after: undefined
         }
